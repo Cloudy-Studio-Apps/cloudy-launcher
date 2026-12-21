@@ -9,7 +9,7 @@ pub const INSTALL_COMMAND: &str = "curl -fsSL https://raw.githubusercontent.com/
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InstallKind {
-    /// The Windows NSIS installer: the updater replaces it in place.
+    /// The Windows NSIS installer or the macOS app: the updater replaces it in place.
     Installer,
     /// Run as an AppImage: the updater replaces the file.
     Appimage,
@@ -23,7 +23,7 @@ pub enum InstallKind {
 
 #[tauri::command]
 pub fn launcher_install_kind() -> InstallKind {
-    if cfg!(windows) {
+    if cfg!(any(windows, target_os = "macos")) {
         InstallKind::Installer
     } else if std::env::var_os("APPIMAGE").is_some() {
         InstallKind::Appimage

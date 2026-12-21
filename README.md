@@ -34,6 +34,24 @@ To remove it, in PowerShell:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Cloudy-Studio-Apps/cloudy-launcher/master/install.ps1))) -Uninstall
 ```
 
+### macOS 12+
+
+Download `Cloudy Launcher_<version>_universal.dmg` from the
+[latest release](https://github.com/Cloudy-Studio-Apps/cloudy-launcher/releases/latest), open it and
+drag the launcher to **Applications**. It runs natively on Apple Silicon and Intel Macs.
+
+It isn't signed with an Apple Developer certificate or notarized yet, so macOS stops it the first
+time. Either run this once in **Terminal**, then open it as usual:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Cloudy Launcher.app"
+```
+
+or open it, close the warning, then go to **System Settings › Privacy & Security** and click
+**Open Anyway** next to "Cloudy Launcher". If macOS says the app "is damaged and can't be opened",
+that's the same check: run the `xattr` command. The apps the launcher installs (into
+`~/Applications`) and its own updates don't ask again.
+
 ### Linux
 
 Ubuntu, Debian, Arch, CachyOS, Manjaro, Fedora, openSUSE and others. No `sudo` needed: it installs
@@ -67,7 +85,7 @@ for you to install the new package.
 
 ### Updates
 
-Installed with either command, or with the Windows installer, the launcher updates itself: when a
+Installed with either command, the Windows installer or the macOS disk image, the launcher updates itself: when a
 new version is out, a banner offers **Update and restart**. The header shows the version you have.
 
 ## Apps
@@ -91,7 +109,14 @@ pnpm typecheck
 pnpm release:linux   # AppImage
 pnpm release:win     # NSIS installer, cross-built with cargo-xwin
 pnpm release:arch    # pacman package, in packaging/arch/
+pnpm release:mac     # on macOS itself: a universal .app and .dmg (rustup target add
+                     # aarch64-apple-darwin x86_64-apple-darwin), in
+                     # src-tauri/target/universal-apple-darwin/release/bundle/
 ```
+
+The macOS app can't be cross-built from Linux or Windows: build it on a Mac, or let the release
+workflow build it on GitHub's macOS runner. It's signed ad hoc (`bundle.macOS.signingIdentity: "-"`
+in `tauri.conf.json`), which Apple Silicon needs to run it at all.
 
 Each app's icon on the launcher is drawn in `src/shared/ui/brand/` and mapped by id in
 `src/launcher/app-logo.tsx`.
@@ -101,7 +126,7 @@ Each app's icon on the launcher is drawn in `src/shared/ui/brand/` and mapped by
 `pnpm release:tag 0.2.0` writes the version into `package.json`, `tauri.conf.json`, `Cargo.toml` and
 `Cargo.lock`, commits it, tags `v0.2.0` and pushes. The tag starts
 [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds the Windows installer,
-the AppImage and the Arch package, signs them with the `TAURI_SIGNING_PRIVATE_KEY` and
+a universal macOS `.dmg` and app archive, the AppImage and the Arch package, signs them with the `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` organization secrets, uploads `latest.json`, and publishes the
 release once every build passed.
 
@@ -123,13 +148,16 @@ release's `latest.json`.
   updater public key). Add an entry there to add an app.
 - **Releases**: the launcher reads each repo's latest published release through its
   `latest.json` (the updater's file, at `releases/latest/download/latest.json`) and picks the
-  installer for this system: the NSIS installer on Windows, the AppImage on Linux. Not GitHub's
+  installer for this system: the NSIS installer on Windows, the app archive (`.app.tar.gz`,
+  `darwin-<arch>-app`) on macOS, the AppImage on Linux. Not GitHub's
   API: without signing in it allows 60 requests an hour per IP address, which a few refreshes use
   up. An app's release has to come from its release workflow, which uploads `latest.json`.
 - **Signatures**: when an app has a `pubkey`, the download must match its signature from
   `latest.json` (the same minisign signature Tauri's updater checks), or it isn't installed.
 - **Installing**: Windows runs the NSIS installer silently (per-user, no admin) and reads the
-  installed version from its uninstall key in the registry. Linux keeps the AppImage in the app
+  installed version from its uninstall key in the registry. macOS unpacks the app archive over the
+  installed copy, else into `~/Applications` (no admin), finds copies in `/Applications` too and
+  reads the version from the bundle's `Info.plist`. Linux keeps the AppImage in the app
   data folder (`apps/<id>/`) and records it in `installed.json`; an app from a system package
   (`/usr/bin/<binary>`) is shown and opened but left to the package manager.
 

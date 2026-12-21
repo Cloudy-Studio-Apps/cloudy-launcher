@@ -34,6 +34,24 @@ Para quitarlo, en PowerShell:
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Cloudy-Studio-Apps/cloudy-launcher/master/install.ps1))) -Uninstall
 ```
 
+### macOS 12+
+
+Descarga `Cloudy Launcher_<versión>_universal.dmg` de la
+[última versión](https://github.com/Cloudy-Studio-Apps/cloudy-launcher/releases/latest), ábrelo y
+arrastra el launcher a **Aplicaciones**. Funciona de forma nativa en Macs con Apple Silicon e Intel.
+
+Aún no está firmado con un certificado de Apple Developer ni notarizado, así que macOS lo detiene la
+primera vez. Ejecuta esto una vez en **Terminal** y luego ábrelo como siempre:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Cloudy Launcher.app"
+```
+
+o ábrelo, cierra el aviso, ve a **Ajustes del Sistema › Privacidad y seguridad** y pulsa **Abrir
+igualmente** junto a "Cloudy Launcher". Si macOS dice que la app "está dañada y no se puede abrir",
+es la misma comprobación: ejecuta el comando `xattr`. Las apps que instala el launcher (en
+`~/Applications`) y sus propias actualizaciones ya no preguntan.
+
 ### Linux
 
 Ubuntu, Debian, Arch, CachyOS, Manjaro, Fedora, openSUSE y otras. No necesita `sudo`: se instala
@@ -67,7 +85,8 @@ versión para que instales el paquete nuevo.
 
 ### Actualizaciones
 
-Instalado con cualquiera de los comandos, o con el instalador de Windows, el launcher se actualiza
+Instalado con cualquiera de los comandos, con el instalador de Windows o con la imagen de disco de
+macOS, el launcher se actualiza
 solo: cuando sale una versión nueva, un aviso ofrece **Update and restart** (actualizar y reiniciar). La cabecera muestra
 la versión que tienes.
 
@@ -92,7 +111,14 @@ pnpm typecheck
 pnpm release:linux   # AppImage
 pnpm release:win     # instalador NSIS, compilado desde Linux con cargo-xwin
 pnpm release:arch    # paquete de pacman, en packaging/arch/
+pnpm release:mac     # en macOS: un .app y un .dmg universales (rustup target add
+                     # aarch64-apple-darwin x86_64-apple-darwin), en
+                     # src-tauri/target/universal-apple-darwin/release/bundle/
 ```
+
+La app de macOS no se puede compilar desde Linux ni Windows: compílala en un Mac o deja que el flujo
+de publicación la compile en el runner de macOS de GitHub. Se firma ad hoc
+(`bundle.macOS.signingIdentity: "-"` en `tauri.conf.json`), sin lo cual Apple Silicon no la ejecuta.
 
 El icono de cada app en el launcher se dibuja en `src/shared/ui/brand/` y se asocia por id en
 `src/launcher/app-logo.tsx`.
@@ -102,7 +128,7 @@ El icono de cada app en el launcher se dibuja en `src/shared/ui/brand/` y se aso
 `pnpm release:tag 0.2.0` escribe la versión en `package.json`, `tauri.conf.json`, `Cargo.toml` y
 `Cargo.lock`, hace el commit, crea la etiqueta `v0.2.0` y lo sube. La etiqueta inicia
 [`.github/workflows/release.yml`](.github/workflows/release.yml), que compila el instalador de
-Windows, el AppImage y el paquete de Arch, los firma con los secretos de la organización
+Windows, el `.dmg` y el archivo de la app universales de macOS, el AppImage y el paquete de Arch, los firma con los secretos de la organización
 `TAURI_SIGNING_PRIVATE_KEY` y `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, sube `latest.json` y publica la
 versión cuando todas las compilaciones terminan bien.
 
@@ -123,7 +149,8 @@ leen el `latest.json` de la última versión.
   nombre del binario, clave pública del actualizador). Para añadir una app, añade una entrada ahí.
 - **Versiones**: el launcher lee la última versión publicada de cada repositorio a través de su
   `latest.json` (el archivo del actualizador, en `releases/latest/download/latest.json`) y elige el
-  instalador de este sistema: el instalador NSIS en Windows y el AppImage en Linux. No usa la API
+  instalador de este sistema: el instalador NSIS en Windows, el archivo de la app (`.app.tar.gz`,
+  `darwin-<arch>-app`) en macOS y el AppImage en Linux. No usa la API
   de GitHub: sin iniciar sesión permite 60 peticiones por hora y dirección IP, que se agotan con
   unas pocas actualizaciones. La versión de una app tiene que venir de su flujo de publicación, que
   sube `latest.json`.
@@ -131,7 +158,10 @@ leen el `latest.json` de la última versión.
   `latest.json` (la misma firma minisign que comprueba el actualizador de Tauri); si no, no se
   instala.
 - **Instalación**: en Windows ejecuta el instalador NSIS en silencio (por usuario, sin
-  administrador) y lee la versión instalada de su clave de desinstalación en el registro. En Linux
+  administrador) y lee la versión instalada de su clave de desinstalación en el registro. En macOS
+  descomprime el archivo de la app sobre la copia instalada, o si no en `~/Applications` (sin
+  administrador), encuentra también las copias de `/Applications` y lee la versión del `Info.plist`
+  de la app. En Linux
   guarda el AppImage en la carpeta de datos de la app (`apps/<id>/`) y lo anota en
   `installed.json`; una app de un paquete del sistema (`/usr/bin/<binario>`) se muestra y se abre,
   pero se deja al gestor de paquetes.

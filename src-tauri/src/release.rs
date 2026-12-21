@@ -11,9 +11,14 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::CatalogApp;
 
 /// `latest.json`'s platform keys for the bundle the launcher installs, most specific first: the
-/// NSIS installer on Windows, the AppImage on Linux.
+/// NSIS installer on Windows, the app archive (`.app.tar.gz`) on macOS, the AppImage on Linux.
+/// The apps' macOS build is universal: tauri-action lists it under both darwin architectures.
 const PLATFORMS: &[&str] = if cfg!(windows) {
     &["windows-x86_64-nsis", "windows-x86_64"]
+} else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    &["darwin-aarch64-app", "darwin-aarch64"]
+} else if cfg!(target_os = "macos") {
+    &["darwin-x86_64-app", "darwin-x86_64"]
 } else {
     &["linux-x86_64-appimage", "linux-x86_64"]
 };

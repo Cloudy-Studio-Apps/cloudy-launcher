@@ -38,7 +38,11 @@
     "license": "AGPL-3.0-only",
     "licenseFile": "../LICENSE",
     "category": "Utility",
-    "shortDescription": "Install and update the Cloudy apps"
+    "shortDescription": "Install and update the Cloudy apps",
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "12.0"
+    }
   },
   "plugins": {
     "updater": {

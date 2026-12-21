@@ -14,6 +14,7 @@
     "release:linux": "NO_STRIP=true tauri build --bundles appimage",
     "release:win": "tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis",
     "release:arch": "tauri build --no-bundle && cd packaging/arch && makepkg -f --nodeps",
+    "release:mac": "tauri build --target universal-apple-darwin --bundles app,dmg",
     "release:tag": "node scripts/release-tag.mjs"
   },
   "dependencies": {

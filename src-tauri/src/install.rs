@@ -3,6 +3,10 @@
 // Windows: runs the app's NSIS installer silently (a per-user install, no admin prompt). The
 //   registry's uninstall key tells where and which version is installed, so it also sees apps
 //   installed by hand or updated by their own updater.
+// macOS: unpacks the app archive (`<name>.app.tar.gz`, the updater's bundle) over the installed
+//   copy, else into ~/Applications (no admin prompt). Copies dragged into /Applications from the
+//   .dmg are found too, and the version is read from the bundle's Info.plist, so the apps' own
+//   updaters and the launcher agree.
 // Linux: keeps the AppImage in the launcher's data folder (`apps/<id>/<binary>.AppImage`) and records
 //   it in installed.json. An app installed by the system (a pacman package in /usr/bin) is shown and
 //   launched, but left to the package manager.
@@ -15,7 +19,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::catalog::CatalogApp;
 use crate::release::{self, Release};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 use crate::state;
 
 #[derive(Clone, Serialize)]
@@ -73,7 +77,7 @@ pub fn find(_handle: &AppHandle, app: &CatalogApp) -> Option<Installation> {
         })
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub fn find(handle: &AppHandle, app: &CatalogApp) -> Option<Installation> {
     if let Some(installed) = state::load(handle).apps.remove(app.id) {
         if installed.path.exists() {
@@ -90,6 +94,48 @@ pub fn find(handle: &AppHandle, app: &CatalogApp) -> Option<Installation> {
         path: system,
         managed: false,
     })
+}
+
+#[cfg(target_os = "macos")]
+pub fn find(_handle: &AppHandle, app: &CatalogApp) -> Option<Installation> {
+    macos::app_dirs()
+        .into_iter()
+        .map(|dir| dir.join(format!("{}.app", app.name)))
+        .find(|bundle| bundle.join("Contents/Info.plist").is_file())
+        .map(|bundle| Installation {
+            version: macos::bundle_version(&bundle),
+            path: bundle,
+            managed: true,
+        })
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::path::{Path, PathBuf};
+
+    /// Where apps are looked for, the launcher's own folder first.
+    pub fn app_dirs() -> Vec<PathBuf> {
+        let mut dirs = Vec::new();
+        if let Some(home) = user_applications() {
+            dirs.push(home);
+        }
+        dirs.push(PathBuf::from("/Applications"));
+        dirs
+    }
+
+    /// `~/Applications`, where the launcher installs: the user can write there without admin.
+    pub fn user_applications() -> Option<PathBuf> {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"))
+    }
+
+    /// `CFBundleShortVersionString` from the bundle's Info.plist, which Tauri writes as XML.
+    pub fn bundle_version(bundle: &Path) -> Option<String> {
+        let plist = std::fs::read_to_string(bundle.join("Contents/Info.plist")).ok()?;
+        let (_, after_key) = plist.split_once("<key>CFBundleShortVersionString</key>")?;
+        let (_, value) = after_key.split_once("<string>")?;
+        let (value, _) = value.split_once("</string>")?;
+        Some(value.trim().to_owned())
+    }
 }
 
 // ── Downloading ───────────────────────────────────────────────────────────
@@ -196,7 +242,7 @@ async fn install_download(
     find(handle, app).ok_or_else(|| "The installer finished, but the app wasn't found.".into())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 async fn install_download(
     handle: &AppHandle,
     app: &CatalogApp,
@@ -238,6 +284,87 @@ async fn install_download(
     })
 }
 
+#[cfg(target_os = "macos")]
+async fn install_download(
+    handle: &AppHandle,
+    app: &CatalogApp,
+    release: &Release,
+    data: &[u8],
+) -> Result<Installation, String> {
+    let bundle_name = format!("{}.app", app.name);
+    let target = match find(handle, app) {
+        Some(installation) => installation.path,
+        None => macos::user_applications()
+            .ok_or("Couldn't find your home folder.")?
+            .join(&bundle_name),
+    };
+    let dir = target.parent().ok_or("Unknown install folder.")?;
+    tokio::fs::create_dir_all(dir)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // Unpacked next to the target (the same volume, so it can be renamed into place).
+    let staging = dir.join(format!(".{}-{}.partial", app.id, release.version));
+    let _ = tokio::fs::remove_dir_all(&staging).await;
+    tokio::fs::create_dir_all(&staging)
+        .await
+        .map_err(|e| format!("Couldn't write to {}: {e}", dir.display()))?;
+    let result = unpack_and_swap(&staging, &bundle_name, &target, data).await;
+    let _ = tokio::fs::remove_dir_all(&staging).await;
+    result?;
+
+    Ok(Installation {
+        version: Some(release.version.clone()),
+        path: target,
+        managed: true,
+    })
+}
+
+/// Unpacks the archive in `staging` and moves the app over `target`. The old copy is moved aside
+/// first and put back when the move fails, so a failed update leaves the app as it was.
+#[cfg(target_os = "macos")]
+async fn unpack_and_swap(
+    staging: &Path,
+    bundle_name: &str,
+    target: &Path,
+    data: &[u8],
+) -> Result<(), String> {
+    let archive = staging.join("app.tar.gz");
+    tokio::fs::write(&archive, data)
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = tokio::process::Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(staging)
+        .status()
+        .await
+        .map_err(|e| format!("Couldn't unpack the app: {e}"))?;
+    if !status.success() {
+        return Err(format!("Couldn't unpack the app ({status})."));
+    }
+    let unpacked = staging.join(bundle_name);
+    if !unpacked.is_dir() {
+        return Err(format!("The download doesn't hold {bundle_name}."));
+    }
+
+    let old = staging.join("previous.app");
+    let replacing = target.exists();
+    if replacing {
+        tokio::fs::rename(target, &old)
+            .await
+            .map_err(|e| format!("Couldn't replace {}: {e}", target.display()))?;
+    }
+    if let Err(e) = tokio::fs::rename(&unpacked, target).await {
+        if replacing {
+            let _ = tokio::fs::rename(&old, target).await;
+        }
+        return Err(format!("Couldn't install to {}: {e}", target.display()));
+    }
+    Ok(())
+}
+
 // ── Uninstalling ──────────────────────────────────────────────────────────
 
 #[cfg(windows)]
@@ -258,7 +385,7 @@ pub async fn uninstall(handle: &AppHandle, app: &CatalogApp) -> Result<(), Strin
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub async fn uninstall(handle: &AppHandle, app: &CatalogApp) -> Result<(), String> {
     let mut installed = state::load(handle);
     if installed.apps.remove(app.id).is_none() {
@@ -276,9 +403,25 @@ pub async fn uninstall(handle: &AppHandle, app: &CatalogApp) -> Result<(), Strin
     state::save(handle, &installed)
 }
 
+#[cfg(target_os = "macos")]
+pub async fn uninstall(handle: &AppHandle, app: &CatalogApp) -> Result<(), String> {
+    let installation = find(handle, app).ok_or("The app isn't installed.")?;
+    tokio::fs::remove_dir_all(&installation.path)
+        .await
+        .map_err(|e| format!("Couldn't remove {}: {e}", installation.path.display()))
+}
+
 // ── Launching ─────────────────────────────────────────────────────────────
 
 pub fn launch(path: &Path) -> Result<(), String> {
+    // On macOS the path is the app bundle, which LaunchServices opens.
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut open = std::process::Command::new("/usr/bin/open");
+        open.arg(path);
+        open
+    };
+    #[cfg(not(target_os = "macos"))]
     let mut command = std::process::Command::new(path);
     // When the launcher is itself an AppImage, its runtime's variables would leak into the app and
     // make it load the launcher's bundled libraries.

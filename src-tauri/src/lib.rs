@@ -4,7 +4,7 @@ mod commands;
 mod install;
 mod release;
 mod self_install;
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod state;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

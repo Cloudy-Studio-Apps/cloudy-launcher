@@ -6,7 +6,8 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct CatalogApp {
     pub id: &'static str,
-    /// Tauri's `productName`: also the install folder and uninstall key of the Windows installer.
+    /// Tauri's `productName`: also the install folder and uninstall key of the Windows installer,
+    /// and the macOS app bundle's name (`<name>.app`).
     pub name: &'static str,
     pub description: &'static str,
     /// `owner/name` on GitHub. The launcher installs the latest published release.
